@@ -290,7 +290,7 @@ if [ ! -z "$RELEASE_NEXT" ]; then
     ZEND_VERSION=$CONFIGURED_ZEND_VERSION
     . /update-versions.sh
 
-    git commit ${NEWS_AMEND} -m "${CUT_RELEASE_BRANCH:-$RELEASE_BRANCH} is now ${RELEASE_NEXT}-dev"
+    git commit ${NEWS_AMEND} -m "${CUT_RELEASE_BRANCH:-$RELEASE_BRANCH} is now for PHP ${RELEASE_NEXT}-dev"
   fi
 
   # Restore initial version
@@ -308,7 +308,7 @@ if [ "$RELEASE_BRANCH" = "$POINT_RELEASE_BRANCH" ] && \
   . /parse-version.sh "${NEXT_PATCH}-dev"
   ZEND_VERSION=$CONFIGURED_ZEND_VERSION
   . /update-versions.sh
-  git commit -m "$RELEASE_BRANCH is now ${NEXT_PATCH}-dev"
+  git commit -m "$RELEASE_BRANCH is now for PHP ${NEXT_PATCH}-dev"
   git checkout "$CUT_RELEASE_BRANCH"
   . /parse-version.sh "$RELEASE_VERSION_ORIGINAL"
 fi
@@ -352,44 +352,65 @@ echo "Tarballs prepared"
 echo "-----------------"
 echo ""
 
-echo "Verify what you're about to push as a tagged release:"
-echo "$ git log -p 'upstream/${RELEASE_BRANCH}..php-${RELEASE_VERSION}'"
-echo ""
-if [ ! -z "$RELEASE_NEXT" ]; then
-  echo "And as the prepared NEWS entry for the next release:"
-  echo "$ git log -p 'upstream/${RELEASE_BRANCH}..${CUT_RELEASE_BRANCH:-$RELEASE_BRANCH}'"
-  echo ""
-fi
-
-echo "If all is well, push it to ${PHP_REPO_PUSH}!"
-echo "$ git push upstream 'php-$RELEASE_VERSION' '${CUT_RELEASE_BRANCH:-${RELEASE_BRANCH}}'"
+FINAL_RELEASE_BRANCH=${CUT_RELEASE_BRANCH:-$RELEASE_BRANCH}
+REVIEW_BRANCHES=("$FINAL_RELEASE_BRANCH")
 if [ "$RELEASE_BRANCH" = "$POINT_RELEASE_BRANCH" ] && \
    [ "$CUT_RELEASE_BRANCH" = "$RC_RELEASE_BRANCH" ]; then
-  echo "Review the version branch bump:"
-  echo "$ git log -p 'upstream/${RELEASE_BRANCH}..${RELEASE_BRANCH}'"
-  echo "$ git push upstream '${RELEASE_BRANCH}'"
+  REVIEW_BRANCHES+=("$RELEASE_BRANCH")
 fi
+declare -A UPMERGED_BRANCHES=()
+for branch in $UPMERGE_BRANCHES; do
+  REVIEW_BRANCHES+=("$branch")
+  UPMERGED_BRANCHES[$branch]=1
+done
+
+echo "Review the release tag:"
+echo "$ git log -p 'upstream/${RELEASE_BRANCH}..php-${RELEASE_VERSION}'"
+echo ""
+echo "Review the prepared branches:"
+declare -A REVIEWED_BRANCHES=()
+for branch in "${REVIEW_BRANCHES[@]}"; do
+  if [ -n "${REVIEWED_BRANCHES[$branch]:-}" ]; then
+    continue
+  fi
+  REVIEWED_BRANCHES[$branch]=1
+  BASE_BRANCH=$branch
+  if [ "$branch" = "$CUT_RELEASE_BRANCH" ]; then
+    BASE_BRANCH=$RELEASE_BRANCH
+  fi
+  if [ -n "${UPMERGED_BRANCHES[$branch]:-}" ]; then
+    echo "$ git log --graph --oneline 'upstream/${BASE_BRANCH}..${branch}'"
+  else
+    echo "$ git log -p 'upstream/${BASE_BRANCH}..${branch}'"
+  fi
+done
 echo ""
 
-for branch in $UPMERGE_BRANCHES; do
-  echo "Review the upmerge to $branch:"
-  echo "$ git log -p 'upstream/${branch}..${branch}'"
-  echo "$ git push upstream '$branch'"
+echo "After review, push to ${PHP_REPO_PUSH}:"
+printf "%s" "$ git push --atomic upstream 'php-$RELEASE_VERSION' '$FINAL_RELEASE_BRANCH'"
+unset 'REVIEWED_BRANCHES[$FINAL_RELEASE_BRANCH]'
+for branch in "${REVIEW_BRANCHES[@]}"; do
+  if [ -n "${REVIEWED_BRANCHES[$branch]:-}" ]; then
+    printf " '%s'" "$branch"
+    unset 'REVIEWED_BRANCHES[$branch]'
+  fi
 done
+echo ""
+echo ""
 
 echo "Make the tarballs available for testing:"
 if [ -z "$VERSION_EXTRA" ]; then
-  echo "1. Copy workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} to php-distributions repository"
+  echo "- Copy workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} to php-distributions repository"
 else
-  echo "1. Copy workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} to \$USER@downloads.php.net:public_html/"
+  echo "$ scp workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} downloads.internal.php.net:public_html/"
 fi
-echo "2. Contact release-managers@php.net for Windows build creation"
+echo "- Contact release-managers@php.net for Windows build creation"
 if [ ! -z "${CUT_RELEASE_BRANCH}" ] && [ "$RELEASE_BRANCH" != "$POINT_RELEASE_BRANCH" ]; then
-  echo "2a. Bump version in ${RELEASE_BRANCH}"
+  echo "- Bump version in ${RELEASE_BRANCH}"
 fi
 if [ -z "$VERSION_EXTRA" ]; then
-  echo "3. This appears to be a release build.  Reference README.RELEASE_PROCESS for further instruction."
+  echo "- Follow docs/release-process.md in php-src for the stable release steps."
 fi
 echo ""
 
-echo "The announcement is: php-$RELEASE_VERSION.manifest"
+echo "Announcement manifest: php-$RELEASE_VERSION.manifest"

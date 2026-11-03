@@ -171,7 +171,7 @@ BASH, true);
             self::assertFileExists($this->source . '/php-8.6.0.tar.' . $extension . '.asc');
         }
         self::assertSame("Manifest for 8.6.0 signed by TEST-KEY\n", file_get_contents($this->source . '/php-8.6.0.manifest'));
-        self::assertStringContainsString("git push upstream 'php-8.6.0' 'PHP-8.6'", $result['output']);
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0' 'PHP-8.6'", $result['output']);
         self::assertStringContainsString('php-distributions', $result['output']);
         self::assertFileDoesNotExist($this->sandbox . '/configure-calls');
         self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
@@ -266,8 +266,8 @@ BASH, true);
         self::assertSame(0, $result['status'], $result['output']);
         self::assertSame("PHP-8.6.0\n", $this->gitOutput('branch', '--show-current'));
         self::assertStringContainsString('--depth=5', file_get_contents($this->sandbox . '/git-calls'));
-        self::assertStringContainsString("git push upstream 'php-8.6.0RC1' 'PHP-8.6.0'", $result['output']);
-        self::assertStringContainsString('downloads.php.net', $result['output']);
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0RC1' 'PHP-8.6.0'", $result['output']);
+        self::assertStringContainsString('scp workspace/php-src/php-8.6.0RC1.tar.{gz,bz2,xz}{,.asc} downloads.internal.php.net:public_html/', $result['output']);
     }
 
     private function prepareUpmergeBranches(bool $conflict = false): void
@@ -308,9 +308,10 @@ BASH, true);
             self::assertSame("Zend for $branch\n", $this->gitOutput('show', "$branch:Zend/zend.h"));
             self::assertSame("configure for $branch\n", $this->gitOutput('show', "$branch:configure.ac"));
             self::assertSame("updated credits\n", $this->gitOutput('show', "$branch:ext/standard/credits_ext.h"));
-            self::assertStringContainsString("git push upstream '$branch'", $result['output']);
             $previous = $branch;
         }
+        self::assertStringContainsString("$ git push --atomic upstream 'php-8.6.0' 'PHP-8.6' 'PHP-8.7' 'PHP-8.8' 'master'\n", $result['output']);
+        self::assertSame(1, substr_count($result['output'], '$ git push '));
         self::assertSame("PHP-8.6\n", $this->gitOutput('branch', '--show-current'));
         self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
     }
@@ -451,8 +452,8 @@ BASH, true);
         self::assertStringNotContainsString('PHP 8.6.1', $this->gitOutput('show', 'PHP-8.6.0:NEWS'));
         self::assertStringStartsWith("PHP NEWS\n========\n08 Oct 2026, PHP 8.6.0RC5\n", $this->gitOutput('show', 'php-8.6.0RC5:NEWS'));
         self::assertStringContainsString('#define PHP_VERSION "8.6.0RC5"', $this->gitOutput('show', 'php-8.6.0RC5:main/php_version.h'));
-        self::assertSame("PHP-8.6 is now 8.6.1-dev\n", $this->gitOutput('log', '-1', '--format=%s', 'PHP-8.6'));
-        self::assertStringContainsString("git push upstream 'PHP-8.6'", $result['output']);
+        self::assertSame("PHP-8.6 is now for PHP 8.6.1-dev\n", $this->gitOutput('log', '-1', '--format=%s', 'PHP-8.6'));
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0RC5' 'PHP-8.6.0' 'PHP-8.6'", $result['output']);
         self::assertStringNotContainsString('2a. Bump version', $result['output']);
     }
 
@@ -491,7 +492,7 @@ BASH, true);
         self::assertStringContainsString('?? ??? ????, PHP 8.6.0RC2', file_get_contents($this->source . '/NEWS'));
         self::assertSame("[ci skip] Update NEWS for 8.6.0RC2\n", $this->gitOutput('log', '-1', '--format=%s'));
         self::assertSame("old version\n", file_get_contents($this->source . '/main/php_version.h'));
-        self::assertStringContainsString("git push upstream 'php-8.6.0RC1'", $result['output']);
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0RC1'", $result['output']);
     }
 
     public function testPackagingFailureStopsBeforeResettingBranch(): void
@@ -534,6 +535,6 @@ BASH, true);
         self::assertStringContainsString('#define PHP_VERSION_ID 80601', $header);
         self::assertStringContainsString('[8.6.1-dev]', file_get_contents($this->source . '/configure.ac'));
         self::assertStringContainsString('#define PHP_VERSION "8.6.0"', $this->gitOutput('show', 'php-8.6.0:main/php_version.h'));
-        self::assertStringContainsString("git push upstream 'php-8.6.0'", $result['output']);
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0'", $result['output']);
     }
 }
