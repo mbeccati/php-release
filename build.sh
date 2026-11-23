@@ -22,7 +22,12 @@ case "$UPMERGE_TO_MASTER" in
   *) echo "UPMERGE_TO_MASTER must be yes or no" >&2; exit 1 ;;
 esac
 
-PHP_REPO_FETCH=${PHP_REPO_FETCH:-"https://github.com/php/php-src"}
+CLONE_FROM_STAGING=${CLONE_FROM_STAGING:-no}
+case "$CLONE_FROM_STAGING" in
+  yes|no) ;;
+  *) echo "CLONE_FROM_STAGING must be yes or no" >&2; exit 1 ;;
+esac
+
 PHP_REPO_PUSH=${PHP_REPO_PUSH:-"git@github.com:php/php-src"}
 
 # Translate version
@@ -31,6 +36,8 @@ CONFIGURED_ZEND_VERSION=${ZEND_VERSION:-}
 . /parse-version.sh "$RELEASE_VERSION"
 POINT_RELEASE_BRANCH="PHP-${VERSION_MAJOR}.${VERSION_MINOR}"
 RC_RELEASE_BRANCH="${POINT_RELEASE_BRANCH}.${VERSION_PATCH}"
+PHP_REPO_STAGING=${PHP_REPO_STAGING:-"git@github.com:php/php-src-staging.git"}
+PHP_REPO_FETCH=${PHP_REPO_FETCH:-"https://github.com/php/php-src"}
 
 # Prepare GPG stuff
 if [ ! -d /tmp/gnupg ]; then
@@ -63,6 +70,7 @@ else
   echo "$CUT_RELEASE_BRANCH (new branch cut from $RELEASE_BRANCH)"
 fi
 echo "RELEASE_VERSION=${RELEASE_VERSION}"
+echo "CLONE_FROM_STAGING=${CLONE_FROM_STAGING}"
 echo "-------------------"
 
 # Clean up workspace
@@ -73,16 +81,25 @@ rm -f  log/{config,make,tests}.{debug-,}[nz]ts.log
 # Clone from source (using public readable),
 # Configure commiter,
 # then update branch to push destination
-echo "Cloning from ${PHP_REPO_FETCH}"
+CLONE_REPO=$PHP_REPO_FETCH
+if [ "$CLONE_FROM_STAGING" = yes ]; then
+  CLONE_REPO=$PHP_REPO_STAGING
+fi
+echo "Cloning from ${CLONE_REPO}"
 cd /workspace
 
 CLONE_OPTIONS=()
 if [ "${UPMERGE_TO_MASTER:-no}" = no ]; then
   CLONE_OPTIONS+=(--depth="${CLONE_DEPTH:-100}")
 fi
-git clone -b "$RELEASE_BRANCH" -o upstream --single-branch "${CLONE_OPTIONS[@]}" "${PHP_REPO_FETCH}"
+git clone -b "$RELEASE_BRANCH" -o upstream --single-branch "${CLONE_OPTIONS[@]}" "${CLONE_REPO:-$PHP_REPO_FETCH}" php-src
 
 cd /workspace/php-src
+
+if [ "${CLONE_FROM_STAGING:-no}" = yes ]; then
+  git remote set-url upstream "$PHP_REPO_FETCH"
+  git fetch "${CLONE_OPTIONS[@]}" upstream "+refs/heads/${RELEASE_BRANCH}:refs/remotes/upstream/${RELEASE_BRANCH}"
+fi
 
 # Discover version branches rather than assuming which version master contains.
 UPMERGE_BRANCHES=
@@ -110,10 +127,6 @@ for branch in $UPMERGE_BRANCHES; do
   fi
 done
 
-if [ ! -z "${CUT_RELEASE_BRANCH}" ]; then
-  echo "Cutting ${CUT_RELEASE_BRANCH} from ${RELEASE_BRANCH}"
-  git checkout -b "${CUT_RELEASE_BRANCH}"
-fi
 
 echo "Building $RELEASE_VERSION from ${CUT_RELEASE_BRANCH:-$RELEASE_BRANCH}"
 if [[ "$VERSION_EXTRA" != alpha* && "$VERSION_EXTRA" != beta* ]]; then
@@ -141,9 +154,17 @@ git config merge.log true
 git config merge.NEWS.name "Keep the NEWS file"
 git config merge.NEWS.driver 'touch %A'
 git remote set-url upstream --push "${PHP_REPO_PUSH}"
+if [ -z "$VERSION_EXTRA" ] || [ "$CLONE_FROM_STAGING" = yes ]; then
+  git remote add staging "$PHP_REPO_STAGING"
+fi
 
 GPG_TTY=$(tty)
 export GPG_TTY
+
+if [ ! -z "${CUT_RELEASE_BRANCH}" ]; then
+  echo "Cutting ${CUT_RELEASE_BRANCH} from ${RELEASE_BRANCH}"
+  git checkout -b "${CUT_RELEASE_BRANCH}"
+fi
 
 # Update CREDITS
 cd /workspace/php-src
@@ -171,6 +192,7 @@ fi
 
 # Update NEWS
 cd /workspace/php-src
+PRE_RELEASE_COMMIT=$(git rev-parse HEAD)
 NEWS_FILE_SLUG="$(date -d ${RELEASE_DATE} '+%d %b %Y'), PHP ${RELEASE_VERSION}"
 NEWS_AMEND=
 sed -i \
@@ -190,6 +212,9 @@ fi
 # Version bump will be on a spur ending at tag:php-${RELEASE_VERSION}
 # NEWS bump will be on ${RELEASE_BRANCH}
 SPURBASE_COMMIT=$(git rev-parse HEAD)
+if [ -z "$VERSION_EXTRA" ] && [ -z "$RELEASE_NEXT" ]; then
+  SPURBASE_COMMIT=$PRE_RELEASE_COMMIT
+fi
 
 # Update versions
 cd /workspace/php-src
@@ -267,7 +292,7 @@ git tag "php-$RELEASE_VERSION" "$TAG_COMMIT" -m "Tag for php-$RELEASE_VERSION"
 scripts/dev/makedist "php-$RELEASE_VERSION"
 scripts/dev/gen_verify_stub $RELEASE_VERSION $GPG_KEY > php-$RELEASE_VERSION.manifest
 
-# Back off of release spur now that we've tagged
+# Back off of release spur now that we've tagged.
 git reset "${SPURBASE_COMMIT}" --hard
 
 # Update NEWS (if requested)
@@ -338,10 +363,6 @@ if [ "$UPMERGE_TO_MASTER" = yes ] && [ -n "$UPMERGE_BRANCHES" ]; then
   git checkout "$RETURN_BRANCH"
 fi
 
-if [ ! -z "$COMMITTER_UID" -a ! -z "$COMMITTER_GID" ]; then
-  chown -R "${COMMITTER_UID}:${COMMITTER_GID}" /workspace/php-src
-fi
-
 # Truncate COMMIT hash for readability
 TAG_COMMIT=$(echo "${TAG_COMMIT}" | cut -c 1-10)
 
@@ -365,6 +386,7 @@ for branch in $UPMERGE_BRANCHES; do
 done
 
 echo "Review the release tag:"
+echo "$ cd php-src"
 echo "$ git log -p 'upstream/${RELEASE_BRANCH}..php-${RELEASE_VERSION}'"
 echo ""
 echo "Review the prepared branches:"
@@ -386,25 +408,49 @@ for branch in "${REVIEW_BRANCHES[@]}"; do
 done
 echo ""
 
-echo "After review, push to ${PHP_REPO_PUSH}:"
-printf "%s" "$ git push --atomic upstream 'php-$RELEASE_VERSION' '$FINAL_RELEASE_BRANCH'"
-unset 'REVIEWED_BRANCHES[$FINAL_RELEASE_BRANCH]'
-for branch in "${REVIEW_BRANCHES[@]}"; do
-  if [ -n "${REVIEWED_BRANCHES[$branch]:-}" ]; then
-    printf " '%s'" "$branch"
-    unset 'REVIEWED_BRANCHES[$branch]'
-  fi
-done
-echo ""
-echo ""
-
-echo "Make the tarballs available for testing:"
 if [ -z "$VERSION_EXTRA" ]; then
-  echo "- Copy workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} to php-distributions repository"
+  echo "Packaging day: keep the stable release private."
+  printf "%s" "$ git push --atomic staging 'php-$RELEASE_VERSION'"
+  if git show-ref --verify --quiet "refs/heads/$RC_RELEASE_BRANCH"; then
+    printf " '%s'" "$RC_RELEASE_BRANCH"
+  fi
+  echo ""
+  echo ""
+  echo "Stage the tarballs and signatures:"
+  echo "- Copy workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} to your web-php-distributions-staging clone."
+  echo "- Commit those files and push its main branch. Keep a copy for announcement day."
+  echo "- If sharing the manifest as a Gist, create a secret Gist:"
+  echo "$ gh gist create php-$RELEASE_VERSION.manifest"
+  echo ""
+  echo "- Contact release-managers@php.net for Windows build creation using the staged tag and tarballs."
+  echo ""
+  echo "Announcement day: publish after coordinating security releases with the other release managers."
+  printf "%s" "$ git push --atomic upstream 'php-$RELEASE_VERSION'"
+  for branch in "${REVIEW_BRANCHES[@]}"; do
+    if [ -n "${REVIEWED_BRANCHES[$branch]:-}" ]; then
+      printf " '%s'" "$branch"
+      unset 'REVIEWED_BRANCHES[$branch]'
+    fi
+  done
+  echo ""
+  echo "- Copy the archives and signatures to web-php-distributions, commit, and push its master branch."
 else
+  echo "After review, push to ${PHP_REPO_PUSH}:"
+  printf "%s" "$ git push --atomic upstream 'php-$RELEASE_VERSION'"
+  for branch in "${REVIEW_BRANCHES[@]}"; do
+    if [ -n "${REVIEWED_BRANCHES[$branch]:-}" ]; then
+      printf " '%s'" "$branch"
+      unset 'REVIEWED_BRANCHES[$branch]'
+    fi
+  done
+  echo ""
+  echo ""
+  echo "Make the tarballs available for testing:"
   echo "$ scp workspace/php-src/php-$RELEASE_VERSION.tar.{gz,bz2,xz}{,.asc} downloads.internal.php.net:public_html/"
 fi
-echo "- Contact release-managers@php.net for Windows build creation"
+if [ -n "$VERSION_EXTRA" ]; then
+  echo "- Contact release-managers@php.net for Windows build creation"
+fi
 if [ ! -z "${CUT_RELEASE_BRANCH}" ] && [ "$RELEASE_BRANCH" != "$POINT_RELEASE_BRANCH" ]; then
   echo "- Bump version in ${RELEASE_BRANCH}"
 fi
@@ -414,3 +460,8 @@ fi
 echo ""
 
 echo "Announcement manifest: php-$RELEASE_VERSION.manifest"
+
+# Return ownership only after all Git commands have finished.
+if [ ! -z "$COMMITTER_UID" -a ! -z "$COMMITTER_GID" ]; then
+  chown -R "${COMMITTER_UID}:${COMMITTER_GID}" /workspace/php-src
+fi

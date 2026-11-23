@@ -3,9 +3,19 @@ COMMITTER_NAME="Ada Lovelace"
 COMMITTER_EMAIL="ada@example.com"
 
 ## Where to fetch the repo from, and where to push to.
+## Releases clone from the public repository. Staging is added as a separate remote.
+## PHP_REPO_PUSH is the public destination.
+## Stable tags and patch branches go to staging on packaging day, public on announcement day.
+# PHP_REPO_STAGING="git@github.com:php/php-src-staging.git"
 # PHP_REPO_FETCH="https://github.com/php/php-src"
 # PHP_REPO_PUSH="git@github.com:php/php-src"
 
+## Clone RELEASE_BRANCH from staging after manually merging and pushing security fixes.
+## First merge the SRM-provided security branch into the patch-level release branch
+## in your own checkout, then push that branch to private staging only. Follow:
+## https://github.com/php/php-src/blob/master/docs/release-process.md#packaging-a-stable-release
+## Default: no (clone from PHP_REPO_FETCH). No security branches are merged by this tool.
+# CLONE_FROM_STAGING=no
 
 ## If both are set, workspace/php-src will be
 ## auto-chown'd at the end of the build process
@@ -43,7 +53,7 @@ RELEASE_NEXT="7.2.0alpha2"
 # RE2C_VERSION="1.0.3"
 
 ## History depth for the release branch (default: 100).
-## Ignored when UPMERGE_TO_MASTER=yes; upmerging requires full history.
+## Ignored when UPMERGE_TO_MASTER=yes.
 # CLONE_DEPTH=100
 
 ## Automatically merge RELEASE_BRANCH through higher version branches to master.

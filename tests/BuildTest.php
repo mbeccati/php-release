@@ -57,7 +57,8 @@ BASH, true);
         // signing is disabled; release scripts still configure their signing key.
         $this->write($this->sandbox . '/bin/git', "#!/bin/bash\n"
             . 'if [ "$1" = push ]; then echo "Tests must never push" >&2; exit 99; fi' . "\n"
-            . 'if [ "$1" = clone ] && [ "${!#}" != "$TEST_SANDBOX/upstream/php-src" ] && [ "${!#}" != "file://$TEST_SANDBOX/upstream/php-src" ]; then' . "\n"
+            . 'clone_source=${!#}; if [ "$1" = clone ] && [ "$clone_source" = php-src ]; then clone_source=${@: -2:1}; fi' . "\n"
+            . 'if [ "$1" = clone ] && [ "$clone_source" != "$TEST_SANDBOX/upstream/php-src" ] && [ "$clone_source" != "file://$TEST_SANDBOX/upstream/php-src" ] && [ "$clone_source" != "$TEST_SANDBOX/private-staging" ]; then' . "\n"
             . '  echo "Tests may only clone their local fixture" >&2; exit 99' . "\nfi\n"
             . 'printf \'%s\n\' "$*" >> "$TEST_SANDBOX/git-calls"' . "\n"
             . 'exec ' . escapeshellarg($this->git) . ' -c commit.gpgsign=false -c tag.gpgSign=false "$@"' . "\n", true);
@@ -153,7 +154,7 @@ BASH, true);
         self::assertDirectoryDoesNotExist($this->source);
     }
 
-    public function testPackagesTaggedReleaseAndRestoresBranchToNewsCommit(): void
+    public function testPackagesStableReleaseAndRestoresOriginalBranch(): void
     {
         $this->prepare();
         $result = $this->build();
@@ -163,8 +164,9 @@ BASH, true);
         self::assertSame("touch %A\n", $this->gitOutput('config', '--local', '--get', 'merge.NEWS.driver'));
         self::assertStringContainsString('#define PHP_VERSION "8.6.0"', $this->gitOutput('show', 'php-8.6.0:main/php_version.h'));
         self::assertSame("old version\n", file_get_contents($this->source . '/main/php_version.h'));
-        self::assertStringContainsString('08 Oct 2026, PHP 8.6.0', file_get_contents($this->source . '/NEWS'));
-        self::assertSame("Update NEWS for PHP 8.6.0\n", $this->gitOutput('log', '-1', '--format=%s'));
+        self::assertSame($this->gitOutput('show', 'upstream/PHP-8.6:NEWS'), file_get_contents($this->source . '/NEWS'));
+        self::assertSame($this->gitOutput('rev-parse', 'upstream/PHP-8.6'), $this->gitOutput('rev-parse', 'HEAD'));
+        self::assertSame("Add build fixtures\n", $this->gitOutput('log', '-1', '--format=%s'));
         self::assertSame("Update versions for PHP 8.6.0\n", $this->gitOutput('log', '-1', '--format=%s', 'php-8.6.0'));
         foreach (['gz', 'bz2', 'xz'] as $extension) {
             self::assertFileExists($this->source . '/php-8.6.0.tar.' . $extension);
@@ -175,6 +177,112 @@ BASH, true);
         self::assertStringContainsString('php-distributions', $result['output']);
         self::assertFileDoesNotExist($this->sandbox . '/configure-calls');
         self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
+    }
+
+    public function testStableReleaseUsesPrivateStagingUntilAnnouncementDay(): void
+    {
+        $staging = $this->sandbox . '/private-staging';
+        $this->prepare([
+            'RELEASE_BRANCH' => 'PHP-8.6.0',
+            'PHP_REPO_STAGING' => $staging,
+        ]);
+        $this->succeed([$this->git, 'branch', 'PHP-8.6.0'], [], $this->sandbox . '/upstream/php-src');
+        $result = $this->build();
+        self::assertSame(0, $result['status'], $result['output']);
+        self::assertStringContainsString('Cloning from ' . $this->sandbox . '/upstream/php-src', $result['output']);
+        self::assertSame($staging . "\n", $this->gitOutput('remote', 'get-url', 'staging'));
+        $instructions = substr($result['output'], strpos($result['output'], 'Packaging day:'));
+        [$packaging, $announcement] = explode('Announcement day:', $instructions, 2);
+        self::assertStringContainsString("git push --atomic staging 'php-8.6.0' 'PHP-8.6.0'", $packaging);
+        self::assertStringNotContainsString('git push --atomic upstream', $packaging);
+        self::assertStringContainsString('web-php-distributions-staging', $packaging);
+        self::assertStringContainsString('push its main branch', $packaging);
+        self::assertStringContainsString('gh gist create php-8.6.0.manifest', $packaging);
+        self::assertStringNotContainsString('--public', $packaging);
+        self::assertStringNotContainsString('scp ', $packaging);
+        self::assertStringContainsString('Windows build creation using the staged tag', $packaging);
+        self::assertStringContainsString("git push --atomic upstream 'php-8.6.0' 'PHP-8.6.0'", $announcement);
+        self::assertStringContainsString('web-php-distributions, commit, and push its master branch', $announcement);
+        self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
+    }
+
+    public function testOwnershipIsReturnedAfterFinalGitInstructions(): void
+    {
+        $this->prepare([
+            'RELEASE_BRANCH' => 'PHP-8.6.0',
+            'COMMITTER_UID' => '1000',
+            'COMMITTER_GID' => '1000',
+        ]);
+        $this->succeed([$this->git, 'branch', 'PHP-8.6.0'], [], $this->sandbox . '/upstream/php-src');
+        $this->write($this->sandbox . '/bin/chown', <<<'BASH'
+#!/bin/bash
+printf '%s\n' "$*" > "$TEST_SANDBOX/ownership-returned"
+BASH, true);
+        $wrapper = $this->sandbox . '/bin/git';
+        $this->write($wrapper, str_replace("#!/bin/bash\n", <<<'BASH'
+#!/bin/bash
+if [ -f "$TEST_SANDBOX/ownership-returned" ]; then
+  echo 'Git ran after ownership changed' >&2
+  exit 99
+fi
+
+BASH, file_get_contents($wrapper)), true);
+        $result = $this->build();
+        self::assertSame(0, $result['status'], $result['output']);
+        self::assertStringNotContainsString('Git ran after ownership changed', $result['output']);
+        self::assertStringContainsString("$ git push --atomic staging 'php-8.6.0' 'PHP-8.6.0'\n", $result['output']);
+        self::assertSame('-R 1000:1000 ' . $this->source . "\n", file_get_contents($this->sandbox . '/ownership-returned'));
+    }
+
+    public static function stagingCloneSettings(): array
+    {
+        return ['enabled' => ['yes'], 'disabled' => ['no'], 'default' => [null]];
+    }
+
+    #[DataProvider('stagingCloneSettings')]
+    public function testClonesManuallyPreparedStagingBranchWhenEnabled(?string $setting): void
+    {
+        $upstream = $this->sandbox . '/upstream/php-src';
+        $staging = $this->sandbox . '/private-staging';
+        $this->prepare([
+            'RELEASE_BRANCH' => 'PHP-8.6.0',
+            'PHP_REPO_STAGING' => $staging,
+            'CLONE_FROM_STAGING' => $setting,
+        ]);
+        $this->succeed([$this->git, 'branch', 'PHP-8.6.0'], [], $upstream);
+        $this->succeed([$this->git, 'clone', '-b', 'PHP-8.6.0', $upstream, $staging]);
+        $this->succeed([$this->git, 'config', 'user.name', 'Test Builder'], [], $staging);
+        $this->succeed([$this->git, 'config', 'user.email', 'builder@example.com'], [], $staging);
+        $this->write($staging . '/security-fix', "manually merged fix\n");
+        $this->succeed([$this->git, 'add', 'security-fix'], [], $staging);
+        $this->succeed([$this->git, 'commit', '-m', 'Manually prepare security release'], [], $staging);
+        $result = $this->build();
+        self::assertSame(0, $result['status'], $result['output']);
+        self::assertSame($upstream . "\n", $this->gitOutput('remote', 'get-url', 'upstream'));
+        self::assertSame($staging . "\n", $this->gitOutput('remote', 'get-url', 'staging'));
+        self::assertSame("old version\n", $this->gitOutput('show', 'PHP-8.6.0:main/php_version.h'));
+        self::assertStringContainsString('#define PHP_VERSION "8.6.0"', $this->gitOutput('show', 'php-8.6.0:main/php_version.h'));
+        $original = $this->succeed([$this->git, 'rev-parse', 'PHP-8.6.0'], [], $setting === 'yes' ? $staging : $upstream);
+        self::assertSame($original, $this->gitOutput('rev-parse', 'PHP-8.6.0'));
+        if ($setting === 'yes') {
+            self::assertSame("manually merged fix\n", $this->gitOutput('show', 'php-8.6.0:security-fix'));
+            self::assertSame("manually merged fix\n", $this->gitOutput('show', 'PHP-8.6.0:security-fix'));
+            self::assertStringContainsString('Cloning from ' . $staging, $result['output']);
+        } else {
+            self::assertFileDoesNotExist($this->source . '/security-fix');
+            self::assertStringContainsString('Cloning from ' . $upstream, $result['output']);
+        }
+        self::assertDoesNotMatchRegularExpression('/^merge /m', file_get_contents($this->sandbox . '/git-calls'));
+        self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
+    }
+
+    public function testInvalidStagingCloneSettingFailsBeforeCloning(): void
+    {
+        $this->prepare(['CLONE_FROM_STAGING' => 'maybe']);
+        $result = $this->build();
+        self::assertNotSame(0, $result['status']);
+        self::assertStringContainsString('CLONE_FROM_STAGING must be yes or no', $result['output']);
+        self::assertDirectoryDoesNotExist($this->source);
     }
 
     public static function matrices(): array
@@ -268,6 +376,8 @@ BASH, true);
         self::assertStringContainsString('--depth=5', file_get_contents($this->sandbox . '/git-calls'));
         self::assertStringContainsString("git push --atomic upstream 'php-8.6.0RC1' 'PHP-8.6.0'", $result['output']);
         self::assertStringContainsString('scp workspace/php-src/php-8.6.0RC1.tar.{gz,bz2,xz}{,.asc} downloads.internal.php.net:public_html/', $result['output']);
+        self::assertStringNotContainsString('Packaging day:', $result['output']);
+        self::assertStringNotContainsString('staging', $this->gitOutput('remote'));
     }
 
     private function prepareUpmergeBranches(bool $conflict = false): void
@@ -311,7 +421,7 @@ BASH, true);
             $previous = $branch;
         }
         self::assertStringContainsString("$ git push --atomic upstream 'php-8.6.0' 'PHP-8.6' 'PHP-8.7' 'PHP-8.8' 'master'\n", $result['output']);
-        self::assertSame(1, substr_count($result['output'], '$ git push '));
+        self::assertSame(2, substr_count($result['output'], '$ git push '));
         self::assertSame("PHP-8.6\n", $this->gitOutput('branch', '--show-current'));
         self::assertDoesNotMatchRegularExpression('/^push /m', file_get_contents($this->sandbox . '/git-calls'));
     }
@@ -364,7 +474,6 @@ BASH, true);
             'UPMERGE_TO_MASTER' => 'yes',
             'RELEASE_BRANCH' => 'master',
             'RELEASE_VERSION' => '8.7.0alpha1',
-            'CUT_RELEASE_BRANCH' => 'php-8.7.0alpha1-local-release-branch',
             'RELEASE_NEXT' => '8.7.0alpha2',
         ]);
         $upstream = $this->sandbox . '/upstream/php-src';
@@ -372,7 +481,7 @@ BASH, true);
         $result = $this->build();
         self::assertSame(0, $result['status'], $result['output']);
         self::assertSame("upstream/master\n", $this->gitOutput('branch', '-r', '--format=%(refname:short)'));
-        self::assertSame("php-8.7.0alpha1-local-release-branch\n", $this->gitOutput('branch', '--show-current'));
+        self::assertSame("master\n", $this->gitOutput('branch', '--show-current'));
         self::assertStringNotContainsString('Review the upmerge', $result['output']);
     }
 

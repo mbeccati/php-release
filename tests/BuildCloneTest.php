@@ -100,7 +100,7 @@ final class BuildCloneTest extends TestCase
         // Execute the actual clone/fetch block without running packaging or GPG setup.
         $start = strpos($script, 'CLONE_OPTIONS=()');
         self::assertNotFalse($start);
-        $end = strpos($script, "\n" . 'if [ ! -z "${CUT_RELEASE_BRANCH}" ]; then', $start);
+        $end = strpos($script, "\necho \"Building", $start);
         self::assertNotFalse($end);
         $block = substr($script, $start, $end - $start);
         $block = str_replace('cd /workspace/php-src', 'cd php-src', $block);

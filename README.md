@@ -45,6 +45,48 @@ podman run --rm -v/home/$USER/workspace:/workspace -v/home/$USER/.gnupg:/tmp/gnu
 This will pull the image from hub.docker.com and run it,
 mounting your local `~/workspace` directory as `/workspace` within the container.
 
+### Sharing your SSH agent
+
+On Linux with a local Docker daemon, mount your SSH agent socket and set
+`SSH_AUTH_SOCK` inside the container. This lets Git authenticate to the private
+staging repository using keys already loaded into your host agent.
+
+```sh
+ssh-add -l
+docker run --rm -ti \
+  -v "$HOME/workspace:/workspace" \
+  -v "$HOME/.gnupg:/tmp/gnupg" \
+  --mount "type=bind,src=${SSH_AUTH_SOCK:?Start your SSH agent first},dst=/ssh-agent" \
+  -e SSH_AUTH_SOCK=/ssh-agent \
+  mbeccati/php-release
+```
+
+If `ssh-add -l` lists no keys, load your key with `ssh-add` first. SSH may ask
+you to verify GitHub's host key on the first connection. To reuse your existing
+host verification, also mount your known-hosts file:
+
+```sh
+--mount "type=bind,src=$HOME/.ssh/known_hosts,dst=/root/.ssh/known_hosts,readonly"
+```
+
+### Preparing a security release
+
+Before running the container, follow the [stable release packaging process](https://github.com/php/php-src/blob/master/docs/release-process.md#packaging-a-stable-release)
+in your own php-src checkout. Merge the security branch provided by the SRM
+(for example, `staging/PHP-8.6.0-security`) into the patch-level release branch
+(`PHP-8.6.0`) and push that branch to the private staging repository.
+
+Then set these values in your workspace's `config`:
+
+```sh
+RELEASE_BRANCH="PHP-8.6.0"
+CLONE_FROM_STAGING=yes
+```
+
+The builder clones the prepared branch from `PHP_REPO_STAGING`. Keep the
+security fixes private until announcement day; the builder prints separate
+packaging-day and announcement-day publication instructions.
+
 ## Testing the build scripts
 
 Install the development dependencies with Composer, then run PHPUnit:

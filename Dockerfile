@@ -9,7 +9,7 @@ FROM ubuntu:resolute
 LABEL org.opencontainers.image.authors=mbeccati@php.net
 
 RUN apt-get update && apt-get update --fix-missing && \
-    apt-get install --yes re2c build-essential git autoconf bison wget
+    apt-get install --yes re2c build-essential git openssh-client autoconf bison wget
 
 VOLUME ["/workspace"]
 
