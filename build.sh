@@ -328,6 +328,8 @@ if [ "$RELEASE_BRANCH" = "$POINT_RELEASE_BRANCH" ] && \
   NEXT_PATCH="${VERSION_MAJOR}.${VERSION_MINOR}.$((VERSION_PATCH + 1))"
   git checkout "$RELEASE_BRANCH"
   git checkout "$SPURBASE_COMMIT" -- NEWS
+  # On the parent branch, record the release under its final version.
+  sed -i -E '3s/RC[0-9]+$//' NEWS
   sed -i -e "3s/^/?? ??? ????, PHP ${NEXT_PATCH}\n\n\n/" NEWS
   git add NEWS
   . /parse-version.sh "${NEXT_PATCH}-dev"

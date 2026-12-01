@@ -535,6 +535,25 @@ BASH, file_get_contents($wrapper)), true);
         ];
     }
 
+    public function testCuttingPatchBranchPreservesFirstReleaseCandidateNews(): void
+    {
+        $this->prepare([
+            'CUT_RELEASE_BRANCH' => 'PHP-8.6.0',
+            'RELEASE_VERSION' => '8.6.0RC1',
+            'RELEASE_NEXT' => '8.6.0RC2',
+        ]);
+        $result = $this->build();
+        self::assertSame(0, $result['status'], $result['output']);
+        self::assertSame(
+            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.1\n\n\n08 Oct 2026, PHP 8.6.0\n\nChanges\n",
+            $this->gitOutput('show', 'PHP-8.6:NEWS'),
+        );
+        self::assertSame(
+            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.0RC2\n\n\n08 Oct 2026, PHP 8.6.0RC1\n\nChanges\n",
+            $this->gitOutput('show', 'PHP-8.6.0:NEWS'),
+        );
+    }
+
     #[DataProvider('nextVersionsWhenCuttingBranch')]
     public function testCuttingPatchBranchPreparesVersionBranch(?string $next): void
     {
@@ -547,7 +566,7 @@ BASH, file_get_contents($wrapper)), true);
         self::assertSame(0, $result['status'], $result['output']);
         self::assertSame("PHP-8.6.0\n", $this->gitOutput('branch', '--show-current'));
         self::assertStringStartsWith("PHP NEWS\n========\n?? ??? ????, PHP 8.6.1\n", $this->gitOutput('show', 'PHP-8.6:NEWS'));
-        self::assertStringContainsString('08 Oct 2026, PHP 8.6.0RC5', $this->gitOutput('show', 'PHP-8.6:NEWS'));
+        self::assertStringContainsString("08 Oct 2026, PHP 8.6.0\n", $this->gitOutput('show', 'PHP-8.6:NEWS'));
         self::assertStringContainsString('#define PHP_VERSION "8.6.1-dev"', $this->gitOutput('show', 'PHP-8.6:main/php_version.h'));
         self::assertStringContainsString('[8.6.1-dev]', $this->gitOutput('show', 'PHP-8.6:configure.ac'));
         if ($next !== null) {
