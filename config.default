@@ -28,6 +28,11 @@ COMMITTER_EMAIL="ada@example.com"
 ## Planned release date (optional; default="thursday")
 # RELEASE_DATE="2017-07-20"
 
+## Used only when CUT_RELEASE_BRANCH cuts PHP-X.Y.Z from PHP-X.Y.
+## Sets the stable release date in the parent branch's NEWS.
+## Leave empty to calculate Thursday two weeks after the week of RELEASE_DATE.
+# STABLE_RELEASE_DATE=
+
 ## Where to build/cut this release from (required)
 RELEASE_BRANCH="PHP-7.2"
 

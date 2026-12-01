@@ -36,6 +36,16 @@ CONFIGURED_ZEND_VERSION=${ZEND_VERSION:-}
 . /parse-version.sh "$RELEASE_VERSION"
 POINT_RELEASE_BRANCH="PHP-${VERSION_MAJOR}.${VERSION_MINOR}"
 RC_RELEASE_BRANCH="${POINT_RELEASE_BRANCH}.${VERSION_PATCH}"
+FINAL_NEWS_DATE=
+if [ "$RELEASE_BRANCH" = "$POINT_RELEASE_BRANCH" ] && \
+   [ "$CUT_RELEASE_BRANCH" = "$RC_RELEASE_BRANCH" ]; then
+  if [ -z "$STABLE_RELEASE_DATE" ]; then
+    RC_DATE=$(date -d "$RELEASE_DATE" +%F)
+    RC_WEEKDAY=$(date -d "$RC_DATE" +%u)
+    STABLE_RELEASE_DATE=$(date -d "$RC_DATE +$((14 + 4 - RC_WEEKDAY)) days" +%F)
+  fi
+  FINAL_NEWS_DATE=$(date -d "$STABLE_RELEASE_DATE" '+%d %b %Y')
+fi
 PHP_REPO_STAGING=${PHP_REPO_STAGING:-"git@github.com:php/php-src-staging.git"}
 PHP_REPO_FETCH=${PHP_REPO_FETCH:-"https://github.com/php/php-src"}
 
@@ -63,6 +73,9 @@ echo "COMMITTER_NAME=${COMMITTER_NAME}"
 echo "COMMITTER_EMAIL=${COMMITTER_EMAIL}"
 echo "GPG_KEY=${GPG_KEY}"
 echo "RELEASE_DATE=${RELEASE_DATE}"
+if [ -n "$FINAL_NEWS_DATE" ]; then
+  echo "STABLE_RELEASE_DATE=${STABLE_RELEASE_DATE}"
+fi
 echo -n "RELEASE_BRANCH="
 if [  -z "$CUT_RELEASE_BRANCH" ]; then
   echo "$RELEASE_BRANCH"
@@ -323,13 +336,12 @@ if [ ! -z "$RELEASE_NEXT" ]; then
 fi
 
 # Prepare the source version branch independently of RELEASE_NEXT on the cut branch.
-if [ "$RELEASE_BRANCH" = "$POINT_RELEASE_BRANCH" ] && \
-   [ "$CUT_RELEASE_BRANCH" = "$RC_RELEASE_BRANCH" ]; then
+if [ -n "$FINAL_NEWS_DATE" ]; then
   NEXT_PATCH="${VERSION_MAJOR}.${VERSION_MINOR}.$((VERSION_PATCH + 1))"
   git checkout "$RELEASE_BRANCH"
-  git checkout "$SPURBASE_COMMIT" -- NEWS
+  git checkout "$TAG_COMMIT" -- NEWS
   # On the parent branch, record the release under its final version.
-  sed -i -E '3s/RC[0-9]+$//' NEWS
+  sed -i "3c\\$FINAL_NEWS_DATE, PHP ${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}" NEWS
   sed -i -e "3s/^/?? ??? ????, PHP ${NEXT_PATCH}\n\n\n/" NEWS
   git add NEWS
   . /parse-version.sh "${NEXT_PATCH}-dev"

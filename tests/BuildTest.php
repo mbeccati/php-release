@@ -535,23 +535,54 @@ BASH, file_get_contents($wrapper)), true);
         ];
     }
 
-    public function testCuttingPatchBranchPreservesFirstReleaseCandidateNews(): void
+    public static function stableReleaseDates(): array
+    {
+        return [
+            'Thursday default' => ['2026-10-08', null, '08 Oct 2026', '22 Oct 2026'],
+            'Wednesday RC' => ['2026-10-07', null, '07 Oct 2026', '22 Oct 2026'],
+            'explicit final date' => ['2026-10-08', '2026-11-05', '08 Oct 2026', '05 Nov 2026'],
+        ];
+    }
+
+    #[DataProvider('stableReleaseDates')]
+    public function testCuttingPatchBranchUsesSeparateFinalDate(
+        string $releaseDate,
+        ?string $stableReleaseDate,
+        string $rcNewsDate,
+        string $finalNewsDate,
+    ): void
     {
         $this->prepare([
             'CUT_RELEASE_BRANCH' => 'PHP-8.6.0',
             'RELEASE_VERSION' => '8.6.0RC1',
             'RELEASE_NEXT' => '8.6.0RC2',
+            'RELEASE_DATE' => $releaseDate,
+            'STABLE_RELEASE_DATE' => $stableReleaseDate,
         ]);
         $result = $this->build();
         self::assertSame(0, $result['status'], $result['output']);
         self::assertSame(
-            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.1\n\n\n08 Oct 2026, PHP 8.6.0\n\nChanges\n",
+            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.1\n\n\n{$finalNewsDate}, PHP 8.6.0\n\nChanges\n",
             $this->gitOutput('show', 'PHP-8.6:NEWS'),
         );
         self::assertSame(
-            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.0RC2\n\n\n08 Oct 2026, PHP 8.6.0RC1\n\nChanges\n",
+            "PHP NEWS\n========\n?? ??? ????, PHP 8.6.0RC2\n\n\n{$rcNewsDate}, PHP 8.6.0RC1\n\nChanges\n",
             $this->gitOutput('show', 'PHP-8.6.0:NEWS'),
         );
+        self::assertStringContainsString("{$rcNewsDate}, PHP 8.6.0RC1\n", $this->gitOutput('show', 'php-8.6.0RC1:NEWS'));
+    }
+
+    public function testCuttingPatchBranchRejectsInvalidFinalDate(): void
+    {
+        $this->prepare([
+            'CUT_RELEASE_BRANCH' => 'PHP-8.6.0',
+            'RELEASE_VERSION' => '8.6.0RC1',
+            'STABLE_RELEASE_DATE' => 'invalid-date',
+        ]);
+        $result = $this->build();
+        self::assertNotSame(0, $result['status']);
+        self::assertStringContainsString('invalid date', $result['output']);
+        self::assertDirectoryDoesNotExist($this->source);
     }
 
     #[DataProvider('nextVersionsWhenCuttingBranch')]
@@ -566,7 +597,7 @@ BASH, file_get_contents($wrapper)), true);
         self::assertSame(0, $result['status'], $result['output']);
         self::assertSame("PHP-8.6.0\n", $this->gitOutput('branch', '--show-current'));
         self::assertStringStartsWith("PHP NEWS\n========\n?? ??? ????, PHP 8.6.1\n", $this->gitOutput('show', 'PHP-8.6:NEWS'));
-        self::assertStringContainsString("08 Oct 2026, PHP 8.6.0\n", $this->gitOutput('show', 'PHP-8.6:NEWS'));
+        self::assertStringContainsString("22 Oct 2026, PHP 8.6.0\n", $this->gitOutput('show', 'PHP-8.6:NEWS'));
         self::assertStringContainsString('#define PHP_VERSION "8.6.1-dev"', $this->gitOutput('show', 'PHP-8.6:main/php_version.h'));
         self::assertStringContainsString('[8.6.1-dev]', $this->gitOutput('show', 'PHP-8.6:configure.ac'));
         if ($next !== null) {
